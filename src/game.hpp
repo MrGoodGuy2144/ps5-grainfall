@@ -24,7 +24,7 @@ struct Pad
 };
 struct Feedback { std::uint8_t rumble_low = 0, rumble_high = 0, r = 0, g = 0, b = 0; };
 
-// All memory the game needs, zeroed; it is about 20 MB.
+// All memory the game needs, zeroed; it is about 25 MB.
 [[nodiscard]] unsigned long memory_size() noexcept;
 void start(void *memory, const char *save_folder) noexcept;
 // One frame: dt in seconds, 1920x1080 pixels out (0xAABBGGRR).

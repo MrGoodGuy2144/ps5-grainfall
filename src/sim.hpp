@@ -84,10 +84,6 @@ void lightning(World &w, int x, int y) noexcept;
 void explode(World &w, int x, int y, float energy) noexcept;
 void fill(World &w, int x0, int y0, int x1, int y1, int type) noexcept;
 
-constexpr int scene_count = 6;
-inline constexpr char scene_names[scene_count][16] = {"Garden", "Volcano", "Hourglass",
-                                                      "Demolition", "Fireworks", "Power plant"};
-void load_scene(World &w, int scene) noexcept;
 // Makes a world read from a file safe to run.
 void sanitise(World &w) noexcept;
 } // namespace grain

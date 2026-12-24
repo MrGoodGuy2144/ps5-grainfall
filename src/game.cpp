@@ -4,6 +4,7 @@
 
 #include "canvas.hpp"
 #include "jobs.hpp"
+#include "maps.hpp"
 #include "sim.hpp"
 #include "sound.hpp"
 #include "store.hpp"
@@ -22,12 +23,16 @@ constexpr int undo_max = 5;
 constexpr int bar_y = H * 3; // the world is 960 rows high, the bar takes the last 120
 constexpr Rgb ink{228, 232, 242}, dim{142, 150, 172}, back{16, 18, 28}, card{30, 34, 50}, card_hi{54, 62, 92}, accent{255, 196, 92};
 
-enum class Page { Play, Palette, Menu, Scenes, Save, Load, Help };
-enum MenuRow { m_resume, m_new, m_scenes, m_save, m_load, m_speed, m_touch, m_volume, m_rumble, m_fps, m_help, m_count };
-constexpr char menu_names[m_count][20] = {"Resume", "New empty world", "Scenes", "Save", "Load", "Speed",
+enum class Page { Play, Palette, Menu, Maps, Save, Load, Help };
+enum MenuRow { m_resume, m_new, m_maps, m_save, m_load, m_speed, m_touch, m_volume, m_rumble, m_fps, m_help, m_count };
+constexpr char menu_names[m_count][20] = {"Resume", "New empty world", "Maps", "Save", "Load", "Speed",
                                           "Touchpad", "Sound", "Vibration", "Show frame rate", "Controls"};
 constexpr char speed_names[4][8] = {"1/4", "1/2", "Normal", "2x"};
 constexpr double speeds[4] = {0.25, 0.5, 1.0, 2.0};
+
+// The map browser: categories on the left, a grid of pictures.
+constexpr int maps_wide = 4, map_x = 352, map_y = 116, map_step_x = 384, map_step_y = 262, group_step_y = 78;
+constexpr int shot_w = W / 2, shot_h = H / 2;
 
 struct Stroke { bool on = false; float x = 0, y = 0; int id = 0; };
 
@@ -52,8 +57,15 @@ struct Game
     std::uint32_t before;
     int repeat;
     int row, pal_row, pal_col;
+    int map_group, map_item;
+    bool map_side;             // choosing a category
+    World map_world;           // where the pictures are made, one a frame
+    View map_view;
+    std::uint32_t shots[maps::group_max][shot_w * shot_h];
+    int maps_key; // what the browser last drew; 0: something else is on the screen
+    int shots_group, shots_done; // the category they are of, plus one; how many are ready
     int confirm; // save slot waiting for a second press, or -1
-    char message[72];
+    char message[128];
     int message_frames;
     double owed; // simulation time not yet run
     float shake, rumble;
@@ -322,15 +334,93 @@ void open(Page page, int row = 0) noexcept
     if (page == Page::Save || page == Page::Load) look_at_slots();
 }
 
+void map_browser(const Pad &p) noexcept
+{
+    const std::uint32_t d = steps(p, true);
+    const int group = g->map_group, item = g->map_item;
+    const bool side = g->map_side;
+    const int turn = pressed(p, b_r1) ? 1 : pressed(p, b_l1) ? -1 : !side ? 0 : (d & b_down) ? 1 : (d & b_up) ? -1 : 0;
+    if (turn != 0)
+    {
+        g->map_group = (group + turn + maps::group_count) % maps::group_count;
+        g->map_item = 0;
+    }
+    else if (side) { if (d & b_right) g->map_side = false; }
+    else
+    {
+        const int n = maps::count(group);
+        if (d & b_left) { if (item % maps_wide == 0) g->map_side = true; else --g->map_item; }
+        if ((d & b_right) && item % maps_wide < maps_wide - 1 && item + 1 < n) ++g->map_item;
+        if ((d & b_up) && item >= maps_wide) g->map_item -= maps_wide;
+        // Down from above a gap goes to the last one.
+        if ((d & b_down) && item / maps_wide < (n - 1) / maps_wide) g->map_item = item + maps_wide < n ? item + maps_wide : n - 1;
+    }
+    float px = -1, py = -1;
+    if (p.touch[0].down) { px = ((p.touch[0].x - 0.5F) * 1.1F + 0.5F) * screen_w; py = ((p.touch[0].y - 0.5F) * 1.14F + 0.5F) * screen_h; }
+    else if (p.mouse) { px = p.mouse_x; py = p.mouse_y; }
+    if (px >= 0 && py >= map_y)
+    {
+        const int down = static_cast<int>(py) - map_y;
+        if (px < map_x - 12)
+        {
+            if (const int c = down / group_step_y; c < maps::group_count)
+            {
+                g->map_side = true;
+                if (c != g->map_group) { g->map_group = c; g->map_item = 0; }
+            }
+        }
+        else if (px >= map_x)
+        {
+            const int c = (static_cast<int>(px) - map_x) / map_step_x, k = down / map_step_y * maps_wide + c;
+            if (c < maps_wide && k < maps::count(g->map_group)) { g->map_side = false; g->map_item = k; }
+        }
+    }
+    if (g->map_group != group || g->map_item != item || g->map_side != side) sound::event(sound::Tick, 0.7F, 0.0F);
+    if (pressed(p, b_options)) { g->page = Page::Play; click(0.6F); }
+    else if (pressed(p, b_circle)) { open(Page::Menu, m_maps); click(0.6F); }
+    else if (pressed(p, b_cross | b_r2 | b_touch))
+    {
+        click();
+        if (g->map_side) { g->map_side = false; return; }
+        keep();
+        maps::load(g->world, g->map_group, g->map_item);
+        g->page = Page::Play;
+        g->paused = false;
+        g->owed = 0;
+        const maps::Info &m = maps::info(g->map_group, g->map_item);
+        std::snprintf(g->message, sizeof g->message, "%s: %s", m.name, m.about);
+        g->message_frames = 360;
+    }
+}
+// Makes the next missing picture of the category on show.
+void map_pictures() noexcept
+{
+    if (g->shots_group != g->map_group + 1) { g->shots_group = g->map_group + 1; g->shots_done = 0; }
+    if (g->shots_done >= maps::count(g->map_group)) return;
+    maps::load(g->map_world, g->map_group, g->shots_done);
+    std::memset(g->map_view.glow, 0, sizeof g->map_view.glow);
+    for (int k = 0; k < 6; ++k) shade(g->map_view, g->map_world); // the glow builds up
+    std::uint32_t *out = g->shots[g->shots_done++];
+    for (int y = 0; y < shot_h; ++y)
+        for (int x = 0; x < shot_w; ++x)
+        {
+            const std::uint32_t *in = &g->map_view.image[y * 2 * W + x * 2];
+            const std::uint32_t four[4] = {in[0], in[1], in[W], in[W + 1]};
+            int c[3] = {};
+            for (const std::uint32_t v : four)
+                for (int k = 0; k < 3; ++k) c[k] += static_cast<int>(v >> (k * 8) & 255U);
+            out[y * shot_w + x] = pack(c[0] / 4, c[1] / 4, c[2] / 4);
+        }
+}
+
 void menu(const Pad &p) noexcept
 {
     const std::uint32_t d = steps(p, true);
     const bool ok = pressed(p, b_cross), cancel = pressed(p, b_circle);
-    const bool grid = g->page == Page::Save || g->page == Page::Load || g->page == Page::Scenes;
-    const int n = g->page == Page::Menu ? static_cast<int>(m_count) : g->page == Page::Scenes ? scene_count
-                  : g->page == Page::Save ? store::slots : g->page == Page::Load ? store::slots + 1 : 1;
+    const bool grid = g->page == Page::Save || g->page == Page::Load;
+    const int n = g->page == Page::Menu ? static_cast<int>(m_count) : g->page == Page::Save ? store::slots : g->page == Page::Load ? store::slots + 1 : 1;
     const int was = g->row;
-    if (grid && g->page != Page::Scenes)
+    if (grid)
     {
         if (d & b_left) g->row = (g->row + n - 1) % n;
         if (d & b_right) g->row = (g->row + 1) % n;
@@ -349,7 +439,6 @@ void menu(const Pad &p) noexcept
         click(0.6F);
         switch (g->page)
         {
-        case Page::Scenes: open(Page::Menu, m_scenes); break;
         case Page::Save: open(Page::Menu, m_save); break;
         case Page::Load: open(Page::Menu, m_load); break;
         case Page::Help: open(Page::Menu, m_help); break;
@@ -381,7 +470,7 @@ void menu(const Pad &p) noexcept
             click();
             if (g->row == m_resume) g->page = Page::Play;
             else if (g->row == m_new) { keep(); clear(g->world); fresh(); say("Empty world. L3 brings the old one back"); }
-            else if (g->row == m_scenes) open(Page::Scenes);
+            else if (g->row == m_maps) { g->map_side = false; open(Page::Maps); }
             else if (g->row == m_save) open(Page::Save);
             else if (g->row == m_load) open(Page::Load);
             else open(Page::Help);
@@ -392,14 +481,7 @@ void menu(const Pad &p) noexcept
     }
     if (!ok) return;
     click();
-    if (g->page == Page::Scenes)
-    {
-        keep();
-        load_scene(g->world, g->row);
-        fresh();
-        say(scene_names[g->row]);
-    }
-    else if (g->page == Page::Save)
+    if (g->page == Page::Save)
     {
         if (g->has[g->row] && g->confirm != g->row) { g->confirm = g->row; return; }
         g->confirm = -1;
@@ -533,18 +615,15 @@ void draw_slots(Canvas &c) noexcept
 
 void draw_menu(Canvas &c) noexcept
 {
-    const bool scenes = g->page == Page::Scenes;
     c.rect(0, 0, screen_w, screen_h, {8, 9, 16}, 130);
     c.panel(120, 90, 700, 900, 24, back, 244);
-    c.text(170, 116, Font::Large, scenes ? "Scenes" : "Grainfall", ink);
-    const int n = scenes ? scene_count : static_cast<int>(m_count);
-    for (int k = 0; k < n; ++k)
+    c.text(170, 116, Font::Large, "Grainfall", ink);
+    for (int k = 0; k < m_count; ++k)
     {
         const int y = 204 + k * 62;
         const bool on = k == g->row;
         if (on) { c.panel(150, y, 640, 54, 12, card_hi); c.panel(150, y + 8, 6, 38, 3, accent); }
-        c.text(178, y + 6, Font::Medium, scenes ? scene_names[k] : menu_names[k], on ? ink : dim);
-        if (scenes) continue;
+        c.text(178, y + 6, Font::Medium, menu_names[k], on ? ink : dim);
         char v[24] = {};
         switch (k)
         {
@@ -561,6 +640,49 @@ void draw_menu(Canvas &c) noexcept
     (void)hint(c, x, 924, Glyph::Circle, "Back");
 }
 
+void draw_maps(Canvas &c) noexcept
+{
+    c.rect(0, 0, screen_w, screen_h, {12, 13, 22});
+    int w = c.text(60, 24, Font::Large, "Maps", ink);
+    char text[40];
+    std::snprintf(text, sizeof text, "%d to play with", maps::total());
+    c.text(84 + w, 48, Font::Small, text, dim);
+    for (int k = 0; k < maps::group_count; ++k)
+    {
+        const int y = map_y + k * group_step_y;
+        const bool on = k == g->map_group;
+        if (on) c.panel(36, y, 296, 68, 12, g->map_side ? card_hi : card);
+        if (on && g->map_side) c.frame(36, y, 296, 68, 12, 4, accent);
+        c.text(58, y + 13, Font::Medium, maps::group_names[k], on ? accent : dim);
+        std::snprintf(text, sizeof text, "%d", maps::count(k));
+        c.text(312, y + 18, Font::Small, text, dim, Align::Right);
+    }
+    const int n = maps::count(g->map_group);
+    for (int k = 0; k < n; ++k)
+    {
+        const int x = map_x + k % maps_wide * map_step_x, y = map_y + k / maps_wide * map_step_y;
+        const bool on = k == g->map_item && !g->map_side;
+        c.panel(x, y, 370, 248, 14, on ? card_hi : card);
+        if (on) c.frame(x, y, 370, 248, 14, 4, accent);
+        if (k < g->shots_done && g->shots_group == g->map_group + 1)
+            for (int j = 0; j < shot_h; ++j)
+                std::memcpy(c.px + (y + 20 + j) * screen_w + x + 25, g->shots[k] + j * shot_w, shot_w * sizeof(std::uint32_t));
+        else c.rect(x + 25, y + 20, shot_w, shot_h, {18, 20, 32});
+        c.text(x + 185, y + 194, Font::Medium, maps::info(g->map_group, k).name, on ? ink : dim, Align::Centre);
+    }
+    if (!g->map_side)
+    {
+        const maps::Info &m = maps::info(g->map_group, g->map_item);
+        c.text(60, 930, Font::Medium, m.name, accent);
+        c.text(60, 974, Font::Medium, m.about, ink);
+    }
+    w = c.key(1130, 1014, "L1");
+    w += c.key(1138 + w, 1014, "R1");
+    c.text(1150 + w, 1015, Font::Small, "Category", dim);
+    const int x = hint(c, 1420, 1014, Glyph::Cross, g->map_side ? "Look inside" : "Play");
+    (void)hint(c, x, 1014, Glyph::Circle, "Back");
+}
+
 void draw_help(Canvas &c) noexcept
 {
     constexpr char keys[14][20] = {"Touchpad", "Left stick", "R2", "Cross", "L2", "Right stick", "D-pad left/right",
@@ -569,7 +691,7 @@ void draw_help(Canvas &c) noexcept
         "Draw with one or two fingers (the menu can make it move the cursor)",
         "Move the cursor", "Draw at the cursor; press harder for more", "Draw at the cursor", "Erase",
         "Blow wind at the cursor", "Next element", "Brush size", "Next group of elements", "All elements",
-        "Pick what is under the cursor", "Pause; you can keep drawing while paused", "Undo the last stroke, scene or load",
+        "Pick what is under the cursor", "Pause; you can keep drawing while paused", "Undo the last stroke, map or load",
         "Lightning at the cursor; one step at a time while paused"};
     c.rect(0, 0, screen_w, screen_h, {8, 9, 16}, 150);
     c.panel(240, 60, 1440, 960, 24, back, 246);
@@ -584,6 +706,17 @@ void draw_help(Canvas &c) noexcept
 
 void draw(std::uint32_t *screen) noexcept
 {
+    if (g->page == Page::Maps) // covers everything, so the world needn't be drawn
+    {
+        map_pictures();
+        const int key = 1 + g->map_group + g->map_item * 16 + (g->map_side ? 256 : 0) + g->shots_done * 512;
+        if (key == g->maps_key) return; // still there from the last frame
+        Canvas c{screen};
+        draw_maps(c);
+        g->maps_key = key;
+        return;
+    }
+    g->maps_key = 0;
     shade(g->view, g->world);
     int sx = 0, sy = 0;
     if (g->shake > 0.4F && !g->paused)
@@ -631,7 +764,7 @@ void draw(std::uint32_t *screen) noexcept
     switch (g->page)
     {
     case Page::Palette: draw_palette(c); break;
-    case Page::Menu: case Page::Scenes: draw_menu(c); break;
+    case Page::Menu: draw_menu(c); break;
     case Page::Save: case Page::Load: draw_slots(c); break;
     case Page::Help: draw_help(c); break;
     default: break;
@@ -668,7 +801,7 @@ void start(void *memory, const char *save_folder) noexcept
     if (store::load(store::slots, g->world)) say("Picked up where you left off");
     else
     {
-        load_scene(g->world, 0);
+        maps::load(g->world, 0, 0);
         say("Draw on the touchpad");
     }
 }
@@ -691,6 +824,7 @@ void frame(const Pad &pad, double dt, std::uint32_t *screen, Feedback &out) noex
     const Page was = g->page;
     if (g->page == Page::Play) play(p, static_cast<float>(dt));
     else if (g->page == Page::Palette) palette(p);
+    else if (g->page == Page::Maps) map_browser(p);
     else menu(p);
     if (was != Page::Play && g->page == Page::Play)
     {

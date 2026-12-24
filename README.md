@@ -4,12 +4,14 @@ A falling sand game for the PS5 (home-screen app, title ID PPSA84157). Draw sand
 and explosives on the DualSense touchpad and watch them react.
 
 ![Volcano, Demolition, Fireworks and Garden](docs/screenshot.png)
+![The map browser](docs/maps.png)
 
 *Pictures from the PC version. Works on a PS5 with firmware 8.40; other firmwares are untested.*
 
 - 35 elements and four tools, with heat, moving air, electricity and explosions
 - 640 x 320 grains, 60 steps a second, drawn by the CPU at 1920 x 1080
-- Six scenes, six save slots, automatic save, five steps of undo
+- 106 maps in ten categories, with a browser that shows a picture of each
+- Six save slots, automatic save, five steps of undo
 - All sound is synthesised; vibration and light bar follow the game
 
 ## Controls
@@ -22,7 +24,7 @@ and explosives on the DualSense touchpad and watch them react.
 | D-pad, L1/R1 | Element, brush size, group |
 | Triangle / Circle | All elements / pick what is under the cursor |
 | Square / R3 | Pause / lightning (one step while paused) |
-| L3 / Options | Undo / menu |
+| L3 / Options | Undo / menu (Maps, Save, Load, settings) |
 
 ## Installing
 Needs a jailbroken PS5 with [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) running.
@@ -39,7 +41,7 @@ sanitizers in parallel, `make art` redraws the home-screen art. Copy the folder 
 `/data/homebrew/PPSA84157`; ShadowMountPlus registers it. Saves are in the app's `/download0`,
 which goes when the app is removed.
 
-`src/sim.cpp` is the world, `view.cpp` the picture, `game.cpp` controls and menus, `sound.cpp` the
+`src/sim.cpp` is the world, `maps*.cpp` the maps (`maps.cpp` has the list), `view.cpp` the picture, `game.cpp` controls and menus, `sound.cpp` the
 synthesiser, `store.cpp` files, `ps5/main.cpp` the console side. Don't add tables of pointers: the
 PS5 refuses the program (`tools/check-segments.py` catches it).
 

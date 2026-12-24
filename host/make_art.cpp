@@ -1,7 +1,7 @@
 // Home-screen art, drawn by the game itself.
 // usage: make_art SCE_SYS_DIR PREVIEW_DIR   (writes icon.ppm for magick, pic0.dds, pic1.dds)
 #include "../src/canvas.hpp"
-#include "../src/sim.hpp"
+#include "../src/maps.hpp"
 #include "../src/view.hpp"
 #include <algorithm>
 #include <cmath>
@@ -42,7 +42,7 @@ static void block(const std::uint8_t (&p)[16][3], std::uint64_t (&out)[2])
 }
 int main(int, char **argv)
 {
-    w.seed = 7; load_scene(w, 0);
+    w.seed = 7; maps::load(w, 0, 0);
     for (int k = 0; k < 1500; ++k) step(w);
     // Sand pouring in, a fire on the right, fireworks overhead.
     const float burst[3][3] = {{470, 66, 3.1f}, {300, 52, 2.3f}, {575, 45, 2.0f}};

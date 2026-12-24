@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #   make         the PS5 app, in dist/PPSA84157
 #   make pc      the same game in a window: build/pc/grainfall [SAVE_FOLDER]
-#   make test    every check, with sanitizers, in parallel (JOBS=6)
+#   make test    every check, with sanitizers, in parallel (JOBS=8)
 #   make art     draws the home-screen art again (needs ImageMagick)
 SHELL := /bin/bash
 export PS5_CLANG ?= /usr/bin/clang

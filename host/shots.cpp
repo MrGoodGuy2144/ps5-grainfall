@@ -1,6 +1,7 @@
 // Runs the game without a window: scripted input, timing, screenshots, checks.
 // usage: shots OUT_DIR PART...
 #include "../src/game.hpp"
+#include "../src/maps.hpp"
 #include "../src/canvas.hpp"
 #include "../src/sim.hpp"
 #include "../src/sound.hpp"
@@ -59,10 +60,16 @@ static void garden()
     std::printf("undo: sand %d -> %d\n", drawn, count(Sand));
     if (count(Sand) >= drawn) failed = 1;
 }
+// The six maps of 1.0, by their old numbers.
+static void classic(int s)
+{
+    const int place[6][2] = {{maps::Nature, 0}, {maps::Fires, 0}, {maps::Machines, 0}, {maps::Wrecking, 0}, {maps::Bangs, 0}, {maps::Machines, 1}};
+    maps::load(world(), place[s][0], place[s][1]);
+}
 static void scene(int s)
 {
     const char *names[] = {"garden", "volcano", "hourglass", "demolition", "fireworks", "power"};
-    load_scene(world(), s);
+    classic(s);
     run(Pad{}, 20); shot((std::string(names[s]) + "0").c_str());
     if (s == 1) { run(Pad{}, 200); shot("volcano_calm"); lightning(world(), 320, 0); }
     if (s == 3) paint(world(), 13, 278, 4, Fire, 1, false);
@@ -95,6 +102,51 @@ static void ui()
     tap(b_cross); shot("load"); tap(b_cross);
     if (before == 0 || before != count(Dirt)) failed = 1;
     std::printf("save and load: dirt %d -> %d\n", before, count(Dirt));
+}
+// The map browser: every category and map can be reached and loads what its card says.
+static void browser()
+{
+    const auto same = [](int group, int k) {
+        static World w;
+        maps::load(w, group, k);
+        int differ = 0;
+        for (int i = 0; i < cell_total; ++i) differ += w.cells[i].type != world().cells[i].type;
+        return differ < cell_total / 12; // it has run for a few steps
+    };
+    int bad = 0;
+    run(Pad{}, 5); tap(b_options); tap(b_down); tap(b_down); shot("menu"); tap(b_cross);
+    for (int g = 0; g < maps::group_count; ++g)
+    {
+        run(Pad{}, maps::group_max); shot(("group" + std::to_string(g)).c_str());
+        report(maps::group_names[g]);
+        tap(b_r1);
+    }
+    run(Pad{}, 60); report("browser idle");
+    tap(b_left); shot("side"); tap(b_up); tap(b_right); // up from the first: the last category
+    for (int k = 0; k < 4; ++k) tap(b_right); // stops at the end of the row
+    tap(b_down); tap(b_down); tap(b_down); shot("last"); tap(b_cross); run(Pad{}, 1); shot("loaded");
+    const int n = maps::count(maps::Challenges);
+    if (!same(maps::Challenges, n - 1)) { std::printf("wrong map loaded\n"); ++bad; }
+    // Undo brings the old world back; the browser remembers where it was.
+    tap(b_l3); if (!same(maps::Nature, 0)) { std::printf("undo failed\n"); ++bad; }
+    tap(b_options); tap(b_down); tap(b_down); tap(b_cross); tap(b_l1); tap(b_right); tap(b_cross);
+    if (!same(maps::Power, 1)) { std::printf("wrong map after L1\n"); ++bad; }
+    // Pointing with a finger, then the click: third category, second row, first map.
+    tap(b_options); tap(b_down); tap(b_down); tap(b_cross);
+    Pad p; p.touch[0] = {true, 1, (150 / 1920.0f - 0.5f) / 1.1f + 0.5f, ((116 + 2 * 78 + 30) / 1080.0f - 0.5f) / 1.14f + 0.5f};
+    run(p, 2);
+    p.touch[0].x = (500 / 1920.0f - 0.5f) / 1.1f + 0.5f; p.touch[0].y = ((116 + 262 + 90) / 1080.0f - 0.5f) / 1.14f + 0.5f;
+    run(p, 2); p.held = b_touch; run(p, 1); run(Pad{}, 2);
+    if (!same(maps::Cold, 4)) { std::printf("wrong map by touch\n"); ++bad; }
+    // Names and texts fit, and no two maps are alike.
+    for (int g = 0; g < maps::group_count; ++g) for (int k = 0; k < maps::count(g); ++k)
+    {
+        const maps::Info &m = maps::info(g, k);
+        char line[128]; std::snprintf(line, sizeof line, "%s: %s", m.name, m.about);
+        if (text_width(Font::Medium, m.name) > 350 || text_width(Font::Medium, line) > 1800 || m.about[0] == 0) { std::printf("text: %s\n", m.name); ++bad; }
+    }
+    std::printf("browser: %d maps, %d problems\n", maps::total(), bad);
+    if (bad != 0) failed = 1;
 }
 static void chaos()
 {
@@ -138,13 +190,70 @@ static int pairs(int part, int parts)
     std::printf("pairs %d/%d, broken border cells: %d\n", part, parts, bad);
     return bad;
 }
+static int border()
+{
+    int bad = 0;
+    for (int x = 0; x < S; ++x) bad += world().cells[x].type != Wall || world().cells[(H + 1) * S + x].type != Wall;
+    for (int y = 0; y < H + 2; ++y) bad += world().cells[y * S].type != Wall || world().cells[y * S + S - 1].type != Wall;
+    return bad;
+}
+// One category of maps: each is loaded, left alone, and lit if it has a fuse. A sheet of
+// pictures shows a row per map: as loaded, after 10 s, and after its fuse was lit.
+static void map_group(int group, int first, int last)
+{
+    static View v;
+    const int n = last - first;
+    std::vector<unsigned char> sheet(static_cast<std::size_t>(W * 3 * H * n * 3));
+    const auto print = [&](int row, int col) {
+        for (int q = 0; q < 8; ++q) shade(v, world());
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) std::memcpy(&sheet[static_cast<std::size_t>(((row * H + y) * W * 3 + col * W + x) * 3)], &v.image[y * W + x], 3);
+    };
+    for (int k = first; k < last; ++k)
+    {
+        maps::load(world(), group, k);
+        int used = 0;
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) used += world().cells[at(x, y)].type != Empty;
+        print(k - first, 0);
+        int early = 0;
+        double slowest = 0;
+        for (int q = 0; q < 600; ++q) { const double t = cpu(); step(world()); slowest = std::max(slowest, cpu() - t); early += world().events.booms; }
+        print(k - first, 1);
+        maps::load(world(), group, k);
+        int booms = 0, rockets = 0, fx = -1, fy = 0;
+        const int fuse = count(Fuse);
+        // The free end of a fuse: the one furthest left, or else furthest up.
+        for (int x = 0; x < W && fx < 0; ++x) for (int y = 0; y < H; ++y) if (world().cells[at(x, y)].type == Fuse) { fx = x; fy = y; break; }
+        if (fx >= 0) paint(world(), fx, fy, 2, Fire, 1, false);
+        for (int q = 0; q < 2400 && fx >= 0; ++q) { step(world()); booms += world().events.booms; rockets += world().events.pops; }
+        print(k - first, 2);
+        const int bad = border();
+        std::printf("%-18s cells %6d  slowest step %5.1f ms  booms alone %d%s\n", maps::info(group, k).name, used, slowest, early,
+                    fx < 0 ? "" : (", lit: " + std::to_string(booms) + " booms, " + std::to_string(rockets) + " rockets, fuse left " + std::to_string(count(Fuse) * 100 / fuse) + "%").c_str());
+        if (used < 2000 || bad != 0 || (group == maps::Wrecking && booms == 0) || early != 0 || (fx >= 0 && count(Fuse) * 100 / fuse > 40)) { failed = 1; std::printf("^^^ WRONG\n"); }
+    }
+    FILE *f = std::fopen((dir + "/sheet.ppm").c_str(), "wb");
+    std::fprintf(f, "P6\n%d %d\n255\n", W * 3, H * n);
+    std::fwrite(sheet.data(), 1, sheet.size(), f);
+    std::fclose(f);
+}
+// One map after 75 seconds (and its fuse lit, if it has one): PART "later:GROUP:K".
+static void later(int group, int k)
+{
+    maps::load(world(), group, k);
+    for (int x = 0, lit = 0; x < W && !lit; ++x) for (int y = 0; y < H; ++y) if (world().cells[at(x, y)].type == Fuse) { paint(world(), x, y, 2, Fire, 1, false); lit = 1; break; }
+    int booms = 0;
+    for (int q = 0; q < 4500; ++q) { step(world()); booms += world().events.booms; }
+    run(Pad{}, 1);
+    shot(("later-" + std::to_string(group) + "-" + std::to_string(k)).c_str());
+    std::printf("%s: %d booms in 75 s\n", maps::info(group, k).name, booms);
+}
 // Where the time goes, one thread: PART "time".
 static void timing_parts()
 {
     static View v;
-    for (int s = 0; s < scene_count; ++s)
+    for (int s = 0; s < 6; ++s)
     {
-        load_scene(world(), s);
+        classic(s);
         std::vector<double> a, b, c;
         for (int k = 0; k < 150; ++k)
         {
@@ -154,12 +263,12 @@ static void timing_parts()
             a.push_back(t1 - t0); b.push_back(t2 - t1); c.push_back(cpu() - t2);
         }
         const auto mid = [](std::vector<double> &x) { std::sort(x.begin(), x.end()); return x[x.size() / 2]; };
-        std::printf("%-12s step %.2f  shade (its share) %.2f  enlarge (its share) %.2f ms\n", scene_names[s], mid(a), mid(b), mid(c));
+        std::printf("classic %d  step %.2f  shade (its share) %.2f  enlarge (its share) %.2f ms\n", s, mid(a), mid(b), mid(c));
     }
 }
 int main(int argc, char **argv)
 {
-    // PART: garden ui chaos c4 keep, a scene number 1-5, or pairs:K/N. Parts share nothing,
+    // PART: garden ui browser chaos c4 keep, a scene number 1-5, maps:GROUP or maps:GROUP:K, later:GROUP:K, or pairs:K/N. Parts share nothing,
     // so they can run at once, each with its own OUT_DIR (saves go there too).
     dir = argc > 1 ? argv[1] : ".";
     start(std::calloc(1, memory_size()), dir.c_str());
@@ -170,10 +279,13 @@ int main(int argc, char **argv)
         int i = 0, n = 1;
         if (part == "garden") garden();
         else if (part == "ui") ui();
+        else if (part == "browser") browser();
         else if (part == "time") timing_parts();
         else if (part == "chaos") chaos();
         else if (part == "c4") c4();
         else if (part == "keep") keep_all();
+        else if (std::sscanf(part.c_str(), "later:%d:%d", &i, &n) == 2) later(i, n);
+        else if (const int got = std::sscanf(part.c_str(), "maps:%d:%d", &i, &n); got >= 1) map_group(i, got == 2 ? n : 0, got == 2 ? n + 1 : maps::count(i));
         else if (std::sscanf(part.c_str(), "pairs:%d/%d", &i, &n) == 2) bad += pairs(i, n);
         else scene(std::atoi(part.c_str()));
     }
