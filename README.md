@@ -5,8 +5,7 @@ and explosives on the DualSense touchpad and watch them react.
 
 ![Volcano, Demolition, Fireworks and Garden](docs/screenshot.png)
 
-*Pictures from the PC version. **1.0 has not been tried on a console yet**: it installs, but speed,
-touchpad, sound, vibration and saves there are unconfirmed.*
+*Pictures from the PC version. Works on a PS5 with firmware 8.40; other firmwares are untested.*
 
 - 35 elements and four tools, with heat, moving air, electricity and explosions
 - 640 x 320 grains, 60 steps a second, drawn by the CPU at 1920 x 1080
