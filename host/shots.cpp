@@ -170,6 +170,22 @@ static void keep_all()
     std::printf("sand kept: %d of %d\n", count(Sand), 240 * 100);
     fresh();
 }
+// Water puts out a burning block of wood or coal, inside too; left dry it burns on.
+static void douse_all()
+{
+    for (const int fuel : {Wood, Coal}) for (const bool wet : {false, true})
+    {
+        const auto lit = [fuel] { int n = 0; for (int i = 0; i < cell_total; ++i) n += world().cells[i].type == fuel && world().cells[i].life > 0; return n; };
+        clear(world()); fill(world(), 214, 250, 386, 256, Stone); fill(world(), 214, 150, 220, 256, Stone); fill(world(), 380, 150, 386, 256, Stone);
+        fill(world(), 220, 210, 380, 250, fuel);
+        for (int k = 0; k < 100; ++k) { if (k < 40) paint(world(), 300, 208, 60, Fire, 1, false); step(world()); }
+        const int before = lit();
+        for (int k = 0; k < 360; ++k) { if (wet) paint(world(), 300, 120, 14, Water, 0.5F, false); step(world()); }
+        const int after = lit();
+        std::printf("%s %s: burning %d -> %d\n", elements[fuel].name, wet ? "watered" : "dry", before, after);
+        if (before < 1000 || (wet ? after > before / 20 : after < before / 20)) failed = 1;
+    }
+}
 // Every pair of elements together, to find crashes and escapes from the border.
 static int pairs(int part, int parts)
 {
@@ -268,7 +284,7 @@ static void timing_parts()
 }
 int main(int argc, char **argv)
 {
-    // PART: garden ui browser chaos c4 keep, a scene number 1-5, maps:GROUP or maps:GROUP:K, later:GROUP:K, or pairs:K/N. Parts share nothing,
+    // PART: garden ui browser chaos c4 keep douse, a scene number 1-5, maps:GROUP or maps:GROUP:K, later:GROUP:K, or pairs:K/N. Parts share nothing,
     // so they can run at once, each with its own OUT_DIR (saves go there too).
     dir = argc > 1 ? argv[1] : ".";
     start(std::calloc(1, memory_size()), dir.c_str());
@@ -284,6 +300,7 @@ int main(int argc, char **argv)
         else if (part == "chaos") chaos();
         else if (part == "c4") c4();
         else if (part == "keep") keep_all();
+        else if (part == "douse") douse_all();
         else if (std::sscanf(part.c_str(), "later:%d:%d", &i, &n) == 2) later(i, n);
         else if (const int got = std::sscanf(part.c_str(), "maps:%d:%d", &i, &n); got >= 1) map_group(i, got == 2 ? n : 0, got == 2 ? n + 1 : maps::count(i));
         else if (std::sscanf(part.c_str(), "pairs:%d/%d", &i, &n) == 2) bad += pairs(i, n);

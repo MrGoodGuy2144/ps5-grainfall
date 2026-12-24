@@ -13,7 +13,7 @@ done
 for job in $(jobs -p); do wait "$job"; done
 clang++ -pthread -fsanitize=address,undefined "$work"/obj/*.o -o "$work/shots-san"
 export work
-printf '%s\n' maps:{6,7}:{0..10} maps:{0..5} maps:{8,9} garden ui browser chaos c4 keep 1 2 3 4 5 pairs:{0..5}/6 | xargs -P "${JOBS:-8}" -I{} bash -c '
+printf '%s\n' maps:{6,7}:{0..10} maps:{0..5} maps:{8,9} garden ui browser chaos c4 keep douse 1 2 3 4 5 pairs:{0..5}/6 | xargs -P "${JOBS:-8}" -I{} bash -c '
     d="$work/part-$(echo "{}" | tr ":/" "--")"; mkdir -p "$d"
     rm -f "$d"/*.world "$d"/settings.txt # saves of the last run would be picked up
     if "$work/shots-san" "$d" "{}" > "$d/log" 2>&1; then echo "ok   {}: $(grep -v "median\|slowest" "$d/log" | tr "\n" " ")"

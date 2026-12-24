@@ -84,6 +84,50 @@ inline void add_blast(World &w, int i, float units) noexcept
 
 inline bool burns(int type) noexcept { return elements[type].flame != 0; }
 
+// Wood and coal soak up water: life < 0 is how wet they are. Wet ones don't burn, and they
+// wet what burns or is damp next to them, a little less each time, so water reaches the inside.
+constexpr int wet_max = 400, wet_loss = 10, wet_splash = 60;
+inline bool soaks(int type) noexcept { return type == Wood || type == Coal; }
+inline bool watery(int type) noexcept { return type == Water || type == SaltWater; }
+// The place of a neighbour that is water, or 0.
+int water_by(const World &w, int i) noexcept
+{
+    for (const int d : around)
+        if (watery(w.cells[i + d].type)) return i + d;
+    return 0;
+}
+// Puts out a burning cell, or makes a wet one wetter.
+void douse(Cell &c, int wet) noexcept
+{
+    if (soaks(c.type))
+    {
+        const int now = c.life < 0 ? -c.life : 0;
+        c.life = static_cast<std::int16_t>(-(wet > now ? wet : now));
+    }
+    else
+        c.life = 0;
+    if (c.temp > 60) c.temp = 60;
+}
+void step_wet(World &w, int i) noexcept
+{
+    Cell &c = w.cells[i];
+    const int wet = -c.life;
+    if (c.temp > 90) c.temp = 90;
+    const int n = i + around[rnd(w) >> 29];
+    Cell &o = w.cells[n];
+    if (watery(o.type))
+    {
+        if (wet + wet_loss < wet_max)
+        {
+            o.temp = static_cast<std::int16_t>(o.temp + 12);
+            douse(c, wet + wet_splash > wet_max ? wet_max : wet + wet_splash);
+        }
+        return;
+    }
+    if (soaks(o.type) && o.life != 0 && wet > wet_loss && -o.life < wet - wet_loss) douse(o, wet - wet_loss);
+    if (w.tick & 1U) ++c.life; // dries
+}
+
 // Sets a cell alight. What that means depends on what it is.
 void ignite(World &w, int i) noexcept
 {
@@ -91,9 +135,10 @@ void ignite(World &w, int i) noexcept
     const int r = static_cast<int>(rnd(w) >> 16);
     switch (c.type)
     {
-    case Wood: if (c.life <= 0) c.life = static_cast<std::int16_t>(200 + r % 260); break;
-    case Coal: if (c.life <= 0) c.life = static_cast<std::int16_t>(900 + r % 900); break;
+    case Wood: if (c.life == 0 && water_by(w, i) == 0) c.life = static_cast<std::int16_t>(200 + r % 260); break;
+    case Coal: if (c.life == 0 && water_by(w, i) == 0) c.life = static_cast<std::int16_t>(900 + r % 900); break;
     case Plant: case Flower: case Seed:
+        if (water_by(w, i) != 0) break;
         if (c.type != Seed && c.life < 0) c.life = 0;
         if (c.life <= 0) c.life = static_cast<std::int16_t>(16 + r % 30);
         break;
@@ -190,6 +235,7 @@ bool change_state(World &w, Cell &c, int i) noexcept
         break;
     case Wood: case Coal: case Plant: case Flower: case Seed: case Oil: case Methane:
     case Gunpowder: case C4: case Fuse: case Firework:
+        if (soaks(c.type) && c.life < 0) break; // wet
         if (t > 420 && c.life <= 0 && odds(w, 6000)) { ignite(w, i); return true; }
         break;
     case Thermite:
@@ -204,6 +250,14 @@ bool change_state(World &w, Cell &c, int i) noexcept
 bool burn(World &w, int i) noexcept
 {
     Cell &c = w.cells[i];
+    if (c.type != Thermite && c.type != Fuse)
+        if (const int by = water_by(w, i); by != 0)
+        {
+            Cell &o = w.cells[by];
+            o.temp = static_cast<std::int16_t>(o.temp + 25);
+            douse(c, wet_splash);
+            return false;
+        }
     const int hot = c.type == Thermite ? 2900 : c.type == Coal ? 1000 : 750;
     c.temp = static_cast<std::int16_t>(c.temp + (hot - c.temp) / 8);
     w.events.fire++;
@@ -225,10 +279,9 @@ bool burn(World &w, int i) noexcept
     {
         if (odds(w, elements[o.type].flame * 90U)) ignite(w, n);
     }
-    else if ((o.type == Water || o.type == SaltWater || o.type == Mud) && c.type != Thermite && c.type != Fuse)
+    else if (o.type == Mud && c.type != Thermite && c.type != Fuse)
     {
-        c.life = 0; // doused
-        c.temp = 60;
+        douse(c, wet_splash);
         return false;
     }
     if (--c.life <= 0)
@@ -299,9 +352,12 @@ bool react(World &w, int i) noexcept
     {
     case Fire:
         w.events.fire++;
-        if (o.type == Water || o.type == SaltWater)
+        // Water above or beside puts it out at once. From below it takes a while, so oil burns on water.
+        for (const int d : {n - i, -S, -1, 1, -S - 1, -S + 1})
         {
-            o.temp = static_cast<std::int16_t>(o.temp + 25);
+            Cell &by = w.cells[i + d];
+            if (!watery(by.type)) continue;
+            by.temp = static_cast<std::int16_t>(by.temp + 25);
             c = odds(w, 20000) ? make(w, Steam) : Cell{};
             return true;
         }
@@ -356,6 +412,7 @@ bool react(World &w, int i) noexcept
         }
         return false;
     case Coal: case Thermite:
+        if (c.type == Coal && c.life < 0) { step_wet(w, i); return false; }
         return c.life > 0 && burn(w, i);
     case Nitro:
         if (c.life > 0 && --c.life <= 0)
@@ -376,6 +433,7 @@ void step_solid(World &w, int i) noexcept
     {
     case Wood: case Fuse: case Flower:
         if (c.life > 0) burn(w, i);
+        else if (c.type == Wood && c.life < 0) step_wet(w, i);
         break;
     case Plant:
         if (c.life > 0) { burn(w, i); break; }
@@ -1094,6 +1152,7 @@ void sanitise(World &w) noexcept
             Cell &c = w.cells[at(x, y)];
             if (c.type >= TypeCount) c = Cell{};
             if (c.type == Cloner && (c.life < 0 || c.life >= TypeCount)) c.life = 0;
+            if (soaks(c.type) && c.life < -wet_max) c.life = -wet_max;
             if (c.temp > 3000) c.temp = 3000;
             if (c.temp < -273) c.temp = -273;
         }

@@ -19,7 +19,7 @@ struct Cell
     std::uint8_t shade; // random, fixed per grain: colour variation
     std::uint8_t tick;  // step it was last moved in
     std::uint8_t vel;   // falling speed, 1/8 cells a step
-    std::int16_t life;  // burning/spark/fuse time, plant growth, what a cloner copies
+    std::int16_t life;  // burning/spark/fuse time, plant growth, wetness, what a cloner copies
     std::int16_t temp;  // degrees C
 };
 static_assert(sizeof(Cell) == 8);
