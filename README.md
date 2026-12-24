@@ -9,7 +9,7 @@ and explosives on the DualSense touchpad and watch them react.
 *Pictures from the PC version. Works on a PS5 with firmware 8.40; other firmwares are untested.*
 
 - 35 elements and four tools, with heat, moving air, electricity and explosions
-- 640 x 320 grains, 60 steps a second, drawn by the CPU at 1920 x 1080
+- 640 x 320 grains, 60 steps a second, drawn by the CPU at 1920 x 1080 and up to 120 frames a second
 - 106 maps in ten categories, with a browser that shows a picture of each
 - Six save slots, automatic save, five steps of undo
 - All sound is synthesised; vibration and light bar follow the game

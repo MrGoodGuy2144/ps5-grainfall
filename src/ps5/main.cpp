@@ -29,6 +29,8 @@ extern "C"
     int sceVideoOutOpen(std::int32_t user, std::int32_t bus, std::int32_t index, const void *param);
     int sceVideoOutSetFlipRate(std::int32_t handle, std::int32_t rate);
     int sceVideoOutSubmitFlip(std::int32_t handle, std::int32_t buffer, std::uint32_t mode, std::int64_t argument);
+    int sceVideoOutIsOutputSupported(std::int32_t handle, std::uint64_t mode, const void *option, void *reserved0, std::uint64_t reserved1);
+    int sceVideoOutConfigureOutput(std::int32_t handle, std::uint64_t mode, const void *option, void *reserved0, std::uint64_t reserved1);
     int sceVideoOutWaitVblank(std::int32_t handle);
     void sceVideoOutSetBufferAttribute2(VideoAttribute *attribute, std::uint64_t format, std::uint32_t tiling, std::uint32_t width, std::uint32_t height, std::uint64_t option, std::uint32_t dcc, std::uint64_t dcc_clear);
     int sceVideoOutRegisterBuffers2(std::int32_t handle, std::int32_t set, std::int32_t first, VideoBuffer *buffers, std::int32_t count, VideoAttribute *attribute, std::int32_t category, void *option);
@@ -82,6 +84,20 @@ Display open_display() noexcept
     if (sceVideoOutRegisterBuffers2(handle, 0, 0, buffers, 2, &attribute, 0, nullptr) < 0)
         halt("Grainfall: could not set up the picture");
     return d;
+}
+
+// Asks for 120 Hz. This needs a screen that can do it, the console's own setting for it, and
+// attribute3 bit 0x40 in param.json; without the bit the answer is 0x80290016.
+bool go_120(int handle) noexcept
+{
+    constexpr std::uint64_t mode_120 = 15;
+    if (sceVideoOutIsOutputSupported(handle, mode_120, nullptr, nullptr, 0) <= 0) return false;
+    const int answer = sceVideoOutConfigureOutput(handle, mode_120, nullptr, nullptr, 0);
+    if (answer == 0) return true;
+    char text[96];
+    std::snprintf(text, sizeof text, "Grainfall: the console refused 120 Hz (%08x)", static_cast<unsigned>(answer));
+    notify(text);
+    return false;
 }
 
 // The screen's memory is cut into 128x128 blocks with the pixels inside shuffled. Four pixels
@@ -195,11 +211,18 @@ int main()
     grain::start(game, "/download0");
     start_audio(user);
 
+    bool asked = false, fast = false; // the screen is asked once, and then stays at 120
     std::uint8_t motors[2] = {}, light[4] = {};
     int back = 0;
     double last = now() - 1.0 / 60.0;
     for (;;)
     {
+        if (grain::wants_120() && !asked)
+        {
+            asked = true;
+            fast = go_120(display.handle);
+            grain::screen_rate(fast ? 120 : 60);
+        }
         const double begin = now();
         grain::Pad input;
         read_pad(pad, input);
@@ -217,5 +240,7 @@ int main()
         }
         grain::timing(static_cast<float>((now() - begin) * 1000.0));
         (void)sceVideoOutWaitVblank(display.handle);
+        // 60 frames on a screen at 120: every picture stays for two.
+        if (fast && !grain::wants_120()) (void)sceVideoOutWaitVblank(display.handle);
     }
 }

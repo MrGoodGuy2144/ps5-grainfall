@@ -60,7 +60,7 @@ inline constexpr Element elements[TypeCount] = {
     {"Glass", 164, 208, 216, Kind::Solid, 9999, 60, 0, 0, 0, 22, "Acid proof, but explosions shatter it."},
     {"Ice", 150, 206, 246, Kind::Solid, 9999, 80, 0, 0, 0, -20, "Frozen water. Melts when warm."},
     {"Fire", 255, 150, 40, Kind::Gas, -20, 60, 0, 0, 90, 900, "Burns what it touches and rises."},
-    {"Steam", 190, 206, 224, Kind::Gas, -12, 50, 0, 0, 90, 120, "Rises, cools and falls back as rain."},
+    {"Steam", 190, 206, 224, Kind::Gas, -12, 50, 0, 0, 90, 120, "Rises and fades away, or cools and falls as rain."},
     {"Smoke", 82, 82, 90, Kind::Gas, -8, 10, 0, 0, 100, 150, "Drifts away."},
     {"Methane", 120, 150, 110, Kind::Gas, -4, 10, 255, 0, 100, 22, "Burns in a flash. Keep it bottled up."},
     {"Gunpowder", 72, 72, 82, Kind::Powder, 145, 10, 255, 0, 26, 22, "Burns in a flash. A big heap goes bang."},

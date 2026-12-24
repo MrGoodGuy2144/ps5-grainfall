@@ -24,9 +24,9 @@ constexpr int bar_y = H * 3; // the world is 960 rows high, the bar takes the la
 constexpr Rgb ink{228, 232, 242}, dim{142, 150, 172}, back{16, 18, 28}, card{30, 34, 50}, card_hi{54, 62, 92}, accent{255, 196, 92};
 
 enum class Page { Play, Palette, Menu, Maps, Save, Load, Help };
-enum MenuRow { m_resume, m_new, m_maps, m_save, m_load, m_speed, m_touch, m_volume, m_rumble, m_fps, m_help, m_count };
+enum MenuRow { m_resume, m_new, m_maps, m_save, m_load, m_speed, m_touch, m_volume, m_rumble, m_fps, m_fast, m_help, m_count };
 constexpr char menu_names[m_count][20] = {"Resume", "New empty world", "Maps", "Save", "Load", "Speed",
-                                          "Touchpad", "Sound", "Vibration", "Show frame rate", "Controls"};
+                                          "Touchpad", "Sound", "Vibration", "Show frame rate", "120 frames a second", "Controls"};
 constexpr char speed_names[4][8] = {"1/4", "1/2", "Normal", "2x"};
 constexpr double speeds[4] = {0.25, 0.5, 1.0, 2.0};
 
@@ -52,7 +52,12 @@ struct Game
     int speed;
     float cx, cy; // cursor, in cells
     Stroke stroke, touch[2];
-    int idle;     // frames since the controls were last used
+    // Everything that counts frames goes by beats, 60 a second on any screen.
+    bool beat;
+    double beat_owed;
+    int hz;       // of the screen
+    int idle;     // beats since the controls were last used
+    bool drawing; // something was drawn in this frame
     bool snapped; // the world was kept for undo at the start of this stroke
     std::uint32_t before;
     int repeat;
@@ -68,6 +73,7 @@ struct Game
     char message[128];
     int message_frames;
     double owed; // simulation time not yet run
+    bool stepped; // the world moved in this frame
     float shake, rumble;
     std::uint32_t saved_tick;
     float autosave_in;
@@ -161,6 +167,7 @@ std::uint32_t steps(const Pad &p, bool with_stick) noexcept
         else if (p.lx > 0.6F) d = b_right;
     }
     if (d == 0) { g->repeat = 0; return 0; }
+    if (g->repeat > 0 && !g->beat) return 0;
     ++g->repeat;
     if (g->repeat == 1 || (g->repeat > 20 && g->repeat % 4 == 0)) return d;
     return 0;
@@ -247,14 +254,16 @@ void play(const Pad &p, float dt) noexcept
     const auto use = [&](Stroke &s, float x, float y, float density, bool rub) {
         if (!rub && type == ToolLightning)
         {
-            if (!s.on || g->frames % 9 == 0)
+            if (!s.on || (g->beat && g->frames % 9 == 0))
             {
                 if (!g->snapped) { keep(); g->snapped = true; }
                 lightning(g->world, static_cast<int>(x), static_cast<int>(y));
             }
             s.on = true;
         }
-        else stroke_to(s, x, y, rub ? static_cast<int>(ToolErase) : type, density);
+        // Loose things and tools add up, so they go by the beat; the rest follows the hand at once.
+        else if (g->beat || !s.on || rub || (type < ToolHeat && elements[type].kind == Kind::Solid))
+            stroke_to(s, x, y, rub ? static_cast<int>(ToolErase) : type, density);
         drawing = true;
     };
 
@@ -288,8 +297,9 @@ void play(const Pad &p, float dt) noexcept
         use(g->stroke, g->cx, g->cy, trigger && p.r2 > 0.05F ? 0.02F + 0.5F * p.r2 * p.r2 : 0.14F, erase);
     else g->stroke.on = false;
     if (!drawing) g->snapped = false;
+    g->drawing = drawing;
 
-    if (std::fabs(p.rx) + std::fabs(p.ry) > 0.1F)
+    if (g->beat && std::fabs(p.rx) + std::fabs(p.ry) > 0.1F)
         blow(g->world, g->cx, g->cy, 12 + g->radius, p.rx * 16.0F, p.ry * 16.0F);
 }
 
@@ -465,6 +475,7 @@ void menu(const Pad &p) noexcept
         case m_volume: changed = turn(g->set.volume, 11, false); break;
         case m_rumble: changed = turn(g->set.rumble, 2, true); break;
         case m_fps: changed = turn(g->set.show_fps, 2, true); break;
+        case m_fast: changed = turn(g->set.fast, 2, true); break;
         default:
             if (!ok) break;
             click();
@@ -620,7 +631,7 @@ void draw_menu(Canvas &c) noexcept
     c.text(170, 116, Font::Large, "Grainfall", ink);
     for (int k = 0; k < m_count; ++k)
     {
-        const int y = 204 + k * 62;
+        const int y = 204 + k * 58;
         const bool on = k == g->row;
         if (on) { c.panel(150, y, 640, 54, 12, card_hi); c.panel(150, y + 8, 6, 38, 3, accent); }
         c.text(178, y + 6, Font::Medium, menu_names[k], on ? ink : dim);
@@ -632,6 +643,7 @@ void draw_menu(Canvas &c) noexcept
         case m_volume: if (g->set.volume == 0) std::snprintf(v, sizeof v, "Off"); else std::snprintf(v, sizeof v, "%d", g->set.volume); break;
         case m_rumble: std::snprintf(v, sizeof v, "%s", g->set.rumble ? "On" : "Off"); break;
         case m_fps: std::snprintf(v, sizeof v, "%s", g->set.show_fps ? "On" : "Off"); break;
+        case m_fast: std::snprintf(v, sizeof v, "%s", !g->set.fast ? "Off" : g->hz < 100 ? "Screen is at 60" : "On"); break;
         default: break;
         }
         c.text(766, y + 6, Font::Medium, v, on ? accent : dim, Align::Right);
@@ -717,7 +729,7 @@ void draw(std::uint32_t *screen) noexcept
         return;
     }
     g->maps_key = 0;
-    shade(g->view, g->world);
+    if (g->beat || g->drawing || g->stepped) shade(g->view, g->world); // else it is as it was
     int sx = 0, sy = 0;
     if (g->shake > 0.4F && !g->paused)
     {
@@ -792,6 +804,7 @@ void start(void *memory, const char *save_folder) noexcept
     g->cx = W / 2.0F;
     g->cy = H / 3.0F;
     g->fps = 60;
+    g->hz = 60;
     g->autosave_in = 90;
     g->world.seed = 0x51F15E5DU;
     jobs::start();
@@ -806,15 +819,22 @@ void start(void *memory, const char *save_folder) noexcept
     }
 }
 
+bool wants_120() noexcept { return g->set.fast != 0; }
+void screen_rate(int hz) noexcept { g->hz = hz; }
 void timing(float work_ms) noexcept { g->work_ms += (work_ms - g->work_ms) * 0.05F; }
 
 void frame(const Pad &pad, double dt, std::uint32_t *screen, Feedback &out) noexcept
 {
-    ++g->frames;
     if (dt > 0.0001) g->fps += (static_cast<float>(1.0 / dt) - g->fps) * 0.05F;
     if (dt > 0.05) dt = 0.05;
+    // As with the world below, a little early still counts.
+    g->beat_owed += dt * 60.0;
+    g->beat = g->beat_owed > 0.93;
+    if (g->beat) { g->beat_owed -= 1.0; ++g->frames; }
+    if (g->beat_owed > 0.5) g->beat_owed = 0.5;
+    g->drawing = g->stepped = false;
     const bool used = pad.held != 0 || pad.touch[0].down || pad.lx != 0 || pad.ly != 0 || pad.rx != 0 || pad.ry != 0 || pad.r2 > 0.05F || pad.mouse;
-    g->idle = used ? 0 : g->idle + 1;
+    if (used) g->idle = 0; else if (g->beat) ++g->idle;
     // A press that closed a menu must not go on to draw.
     static std::uint32_t swallow = 0;
     Pad p = pad;
@@ -833,6 +853,13 @@ void frame(const Pad &pad, double dt, std::uint32_t *screen, Feedback &out) noex
     }
     g->before = p.held | swallow;
 
+    // Lightning strikes from play(), above; a step would clear this.
+    if (g->world.events.zaps > 0)
+    {
+        g->world.events.zaps = 0;
+        sound::event(sound::Zap, 0.8F, g->cx / (W / 2.0F) - 1.0F);
+        if (g->rumble < 0.5F) g->rumble = 0.5F;
+    }
     int powder = 0, liquid = 0, fire = 0;
     if (!g->paused && g->page == Page::Play)
     {
@@ -842,6 +869,7 @@ void frame(const Pad &pad, double dt, std::uint32_t *screen, Feedback &out) noex
         for (int n = 0; n < 2 && g->owed > 0.93; ++n)
         {
             step(g->world);
+            g->stepped = true;
             g->owed -= 1.0;
             const Events &e = g->world.events;
             powder += e.powder;
@@ -855,17 +883,19 @@ void frame(const Pad &pad, double dt, std::uint32_t *screen, Feedback &out) noex
                 if (e.boom > 0.25F && e.boom * 1.4F > g->rumble) g->rumble = e.boom * 1.4F;
             }
             if (e.pops > 0) sound::event(sound::Pop, 0.6F, 0.0F);
-            if (e.zaps > 0) { sound::event(sound::Zap, 0.8F, g->cx / (W / 2.0F) - 1.0F); if (g->rumble < 0.5F) g->rumble = 0.5F; }
         }
         if (g->owed > 1.0) g->owed = 1.0; // too slow to keep up: run slower, don't pile up
         if (g->owed < -0.5) g->owed = -0.5;
     }
     const auto level = [](int n, float full) { const float v = std::sqrt(static_cast<float>(n) / full); return v > 1.0F ? 1.0F : v; };
     sound::levels(level(powder, 5000.0F), level(liquid, 9000.0F), level(fire, 5000.0F));
-    g->shake *= 0.88F;
-    g->rumble *= 0.90F;
-    if (g->rumble < 0.05F) g->rumble = 0;
-    if (g->message_frames > 0) --g->message_frames;
+    if (g->beat)
+    {
+        g->shake *= 0.88F;
+        g->rumble *= 0.90F;
+        if (g->rumble < 0.05F) g->rumble = 0;
+        if (g->message_frames > 0) --g->message_frames;
+    }
     g->autosave_in -= static_cast<float>(dt);
     // Not in the middle of a stroke, where the short pause would show.
     if (g->autosave_in < 0 && g->idle > 20) autosave();

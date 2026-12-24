@@ -6,11 +6,11 @@
   "applicationDrmType": "free",
   "attribute": 0,
   "attribute2": 0,
-  "attribute3": 0,
+  "attribute3": 64,
   "conceptId": "84157",
   "contentBadgeType": 1,
   "contentId": "UP9000-PPSA84157_00-GRAINFALL0000000",
-  "contentVersion": "01.011.000",
+  "contentVersion": "01.020.000",
   "downloadDataSize": 256,
   "gameIntent": {
     "permittedIntents": [

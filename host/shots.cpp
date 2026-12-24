@@ -95,7 +95,7 @@ static void ui()
     tap(b_options);
     for (int k = 0; k < 3; ++k) tap(b_down);
     tap(b_cross); shot("save"); tap(b_circle);
-    for (int k = 0; k < 7; ++k) tap(b_down);
+    for (int k = 0; k < 8; ++k) tap(b_down);
     tap(b_cross); shot("help"); tap(b_options);
     const int before = count(Dirt); clear(world());
     tap(b_options); for (int k = 0; k < 4; ++k) tap(b_down);
@@ -185,6 +185,65 @@ static void douse_all()
         std::printf("%s %s: burning %d -> %d\n", elements[fuel].name, wet ? "watered" : "dry", before, after);
         if (before < 1000 || (wet ? after > before / 20 : after < before / 20)) failed = 1;
     }
+}
+// Lava runs all the way down a hill, on the village map and on bare stone, but sets where it lies still.
+static void lava_run()
+{
+    const auto reach = [] { int far = -1; for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) if (world().cells[at(x, y)].type == Lava) far = std::max(far, x); return far; };
+    maps::load(world(), maps::Challenges, 3);
+    for (int k = 0; k < 2400; ++k) step(world());
+    const int village = reach();
+    clear(world()); fill(world(), 0, 300, W, H, Stone);
+    for (int x = 0; x < 330; ++x) fill(world(), x, 150 + 146 * x / 330, x + 1, 300, Stone);
+    for (int k = 0; k < 3600; ++k) { if (k % 2 == 0) for (int x = 4; x < 84; x += 8) if (world().cells[at(x, 128)].type == Empty) put(world(), x, 128, Lava); step(world()); }
+    const int hill = reach();
+    clear(world()); fill(world(), 0, 300, W, H, Stone); fill(world(), 200, 280, 300, 300, Lava);
+    for (int k = 0; k < 3600; ++k) step(world());
+    std::printf("lava reached x %d (first house 400), bare hill %d (foot 330), left of a pool %d\n", village, hill, count(Lava));
+    if (village < 400 || hill < 300 || count(Lava) != 0) failed = 1;
+}
+// Boiling water in an open pan is used up: some rains back, but the steam ends.
+static void steam_ends()
+{
+    clear(world()); fill(world(), 0, 300, W, H, Stone); fill(world(), 200, 280, 440, 300, Metal);
+    fill(world(), 200, 250, 206, 280, Metal); fill(world(), 434, 250, 440, 280, Metal); fill(world(), 206, 262, 434, 280, Water);
+    const int before = count(Water);
+    int most = 0;
+    for (int k = 0; k < 3600; ++k)
+    {
+        for (int x = 210; x < 440; x += 20) paint(world(), x, 290, 8, ToolHeat, 1, false);
+        step(world());
+        if (k % 60 == 0) most = std::max(most, count(Steam));
+    }
+    std::printf("pan of %d water: at most %d steam, after a minute %d\n", before, most, count(Steam));
+    if (most < before / 4 || count(Steam) > before / 20) failed = 1;
+}
+// The game goes at the same speed at 60 and at 120 frames a second.
+static void rates()
+{
+    Feedback fb;
+    int poured[2], steps[2], rows[2], buzz[2];
+    for (const int fast : {0, 1})
+    {
+        const double dt = fast ? 1 / 120.0 : 1 / 60.0;
+        const auto go = [&](const Pad &p, int n) { for (int k = 0; k < n << fast; ++k) frame(p, dt, screen.data(), fb); };
+        go(Pad{}, 30); clear(world()); fill(world(), 0, 310, W, H, Stone);
+        const std::uint32_t tick = world().tick;
+        Pad p; p.r2 = 0.4F; p.held = b_r2; p.lx = 0.5F;
+        go(p, 60); go(Pad{}, 30);
+        poured[fast] = count(world().cells[at(320, 309)].type != Empty ? world().cells[at(320, 309)].type : Sand);
+        steps[fast] = static_cast<int>(world().tick - tick);
+        buzz[fast] = 0;
+        p = Pad{}; p.held = b_r3; frame(p, dt, screen.data(), fb); // lightning
+        for (int k = 0; k < 120 << fast; ++k) { frame(Pad{}, dt, screen.data(), fb); buzz[fast] += fb.rumble_low > 0; }
+        buzz[fast] >>= fast;
+        // Key repeat: held for a second in the menu, sound goes down and stops; the undo is a tap.
+        go(Pad{}, 5); tap(b_options); p = Pad{}; p.held = b_down; go(p, 45); shot(fast ? "rate120" : "rate60");
+        rows[fast] = 0; for (int y = 204; y < 960; ++y) if ((screen[static_cast<std::size_t>(y * screen_w + 153)] & 0xFFFFFFU) == 0x5CC4FFU) rows[fast] = y; // the mark of the chosen row
+        go(Pad{}, 2); tap(b_options); run(Pad{}, 3);
+    }
+    std::printf("60 and 120 frames: poured %d, %d; steps %d, %d; vibration %d, %d; menu %s\n", poured[0], poured[1], steps[0], steps[1], buzz[0], buzz[1], rows[0] == rows[1] ? "same" : "differs");
+    if (rows[0] == 0 || buzz[0] == 0 || poured[0] < 200 || std::abs(poured[0] - poured[1]) > poured[0] / 5 || std::abs(steps[0] - steps[1]) > 2 || std::abs(buzz[0] - buzz[1]) > 3 || rows[0] != rows[1]) failed = 1;
 }
 // Every pair of elements together, to find crashes and escapes from the border.
 static int pairs(int part, int parts)
@@ -284,7 +343,7 @@ static void timing_parts()
 }
 int main(int argc, char **argv)
 {
-    // PART: garden ui browser chaos c4 keep douse, a scene number 1-5, maps:GROUP or maps:GROUP:K, later:GROUP:K, or pairs:K/N. Parts share nothing,
+    // PART: garden ui browser chaos c4 keep douse lava steam rates, a scene number 1-5, maps:GROUP or maps:GROUP:K, later:GROUP:K, or pairs:K/N. Parts share nothing,
     // so they can run at once, each with its own OUT_DIR (saves go there too).
     dir = argc > 1 ? argv[1] : ".";
     start(std::calloc(1, memory_size()), dir.c_str());
@@ -301,6 +360,9 @@ int main(int argc, char **argv)
         else if (part == "c4") c4();
         else if (part == "keep") keep_all();
         else if (part == "douse") douse_all();
+        else if (part == "lava") lava_run();
+        else if (part == "steam") steam_ends();
+        else if (part == "rates") rates();
         else if (std::sscanf(part.c_str(), "later:%d:%d", &i, &n) == 2) later(i, n);
         else if (const int got = std::sscanf(part.c_str(), "maps:%d:%d", &i, &n); got >= 1) map_group(i, got == 2 ? n : 0, got == 2 ? n + 1 : maps::count(i));
         else if (std::sscanf(part.c_str(), "pairs:%d/%d", &i, &n) == 2) bad += pairs(i, n);

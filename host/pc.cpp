@@ -24,6 +24,9 @@ int main(int argc, char **argv)
     SDL_PauseAudioDevice(dev, 0);
     SDL_GameController *pad = nullptr;
     Uint64 last = SDL_GetPerformanceCounter();
+    SDL_DisplayMode mode{};
+    (void)SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(win), &mode);
+    screen_rate(mode.refresh_rate);
     float mx = 0, my = 0;
     for (;;)
     {
@@ -87,5 +90,6 @@ int main(int argc, char **argv)
         SDL_RenderClear(ren);
         SDL_RenderCopy(ren, tex, nullptr, nullptr);
         SDL_RenderPresent(ren);
+        if (mode.refresh_rate > 100 && !wants_120()) { SDL_RenderCopy(ren, tex, nullptr, nullptr); SDL_RenderPresent(ren); }
     }
 }

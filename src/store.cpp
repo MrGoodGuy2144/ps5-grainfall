@@ -115,7 +115,7 @@ void write(const Settings &s) noexcept
 {
     char path[256], text[96];
     std::snprintf(path, sizeof path, "%s/settings.txt", base);
-    const int n = std::snprintf(text, sizeof text, "volume=%d\nrumble=%d\ntouch=%d\nfps=%d\n", s.volume, s.rumble, s.touch_draws, s.show_fps);
+    const int n = std::snprintf(text, sizeof text, "volume=%d\nrumble=%d\ntouch=%d\nfps=%d\nfast=%d\n", s.volume, s.rumble, s.touch_draws, s.show_fps, s.fast);
     const int fd = ::open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) return;
     (void)put(fd, text, static_cast<std::size_t>(n));
@@ -142,5 +142,6 @@ void read(Settings &s) noexcept
     value("rumble=", s.rumble, 1);
     value("touch=", s.touch_draws, 1);
     value("fps=", s.show_fps, 1);
+    value("fast=", s.fast, 1);
 }
 } // namespace grain::store

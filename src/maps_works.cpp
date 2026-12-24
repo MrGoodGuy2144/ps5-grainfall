@@ -67,7 +67,7 @@ void machines(Pen &p, int k) noexcept
     case 4: // Distillery
         p.box(0, 300, W, H, Stone); burner(p, 60, 230, 274);
         p.box(60, 190, 66, 274, Glass); p.box(224, 212, 230, 274, Glass);
-        p.box(66, 230, 224, 274, SaltWater);
+        p.box(66, 212, 224, 274, SaltWater);
         // Steam lasts a few seconds, so the cold roof is low; it rises to the right, over the tank.
         p.line(63, 190, 340, 130, 3, Metal); p.box(336, 130, 342, 236, Metal);
         p.temper(60, 100, 350, 210, -30);
@@ -77,6 +77,8 @@ void machines(Pen &p, int k) noexcept
         p.box(0, 306, W, H, Stone); p.box(0, 280, W, 306, Stone); burner(p, 100, 540, 280);
         p.box(0, 250, 100, 280, Stone); p.box(540, 250, W, 280, Stone);
         p.box(100, 256, 540, 280, Water);
+        // Steam fades, so the sea is topped up from both sides when it runs low.
+        p.spring(98, 258, 100, 278, Water); p.spring(540, 258, 542, 278, Water);
         p.line(60, 190, 320, 154, 4, Metal); p.line(320, 154, 580, 190, 4, Metal);
         p.temper(0, 140, W, 200, -30);
         break;

@@ -15,7 +15,7 @@ bool load(int slot, World &w) noexcept; // the world is untouched if this fails
 bool thumb(int slot, Thumb &t) noexcept;
 struct Settings
 {
-    int volume = 7, rumble = 1, touch_draws = 1, show_fps = 0;
+    int volume = 7, rumble = 1, touch_draws = 1, show_fps = 0, fast = 1;
 };
 void write(const Settings &s) noexcept;
 void read(Settings &s) noexcept;

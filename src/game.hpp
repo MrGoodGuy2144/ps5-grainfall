@@ -29,6 +29,9 @@ struct Feedback { std::uint8_t rumble_low = 0, rumble_high = 0, r = 0, g = 0, b 
 void start(void *memory, const char *save_folder) noexcept;
 // One frame: dt in seconds, 1920x1080 pixels out (0xAABBGGRR).
 void frame(const Pad &pad, double dt, std::uint32_t *screen, Feedback &out) noexcept;
+// Does the player want 120 frames a second? And what the screen really runs at.
+[[nodiscard]] bool wants_120() noexcept;
+void screen_rate(int hz) noexcept;
 // The time the last frame took to make, shown with the frame rate.
 void timing(float work_ms) noexcept;
 

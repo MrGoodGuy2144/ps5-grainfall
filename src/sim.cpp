@@ -128,6 +128,13 @@ void step_wet(World &w, int i) noexcept
     if (w.tick & 1U) ++c.life; // dries
 }
 
+// Lava that is running downhill keeps its heat: life counts the steps until it cools as usual.
+constexpr int lava_run = 120;
+constexpr unsigned lava_keep = 10; // and this many times slower it cools until then
+inline bool running(const Cell &c) noexcept { return c.type == Lava && c.life > 0; }
+
+constexpr unsigned steam_fade = 120; // of 65536, each step beside open air
+
 // Sets a cell alight. What that means depends on what it is.
 void ignite(World &w, int i) noexcept
 {
@@ -369,10 +376,15 @@ bool react(World &w, int i) noexcept
             return true;
         }
         return false;
+    case Steam:
+        // Fades into the open air, so boiling water is used up in the end. The rest comes down as rain.
+        if (o.type == Empty && odds(w, steam_fade)) { c = Cell{}; return true; }
+        return false;
     case Smoke:
         if (--c.life <= 0) { c = Cell{}; return true; }
         return false;
     case Lava: case MoltenGlass: case MoltenMetal:
+        if (running(c)) --c.life;
         if (burns(o.type) && odds(w, 9000)) ignite(w, n);
         else if (o.type == Empty && odds(w, 60)) o = make(w, Fire);
         return false;
@@ -580,7 +592,12 @@ void step_liquid(World &w, int i) noexcept
     const Element &e = elements[w.cells[i].type];
     if (e.spread <= 3 && (rnd(w) >> 30) >= static_cast<unsigned>(e.spread)) return; // thick
     const int p = fall(w, i, e.density);
-    if (p != i) { w.events.liquid++; return; }
+    if (p != i)
+    {
+        if (w.cells[p].type == Lava) w.cells[p].life = lava_run;
+        w.events.liquid++;
+        return;
+    }
     // Bit 0 of shade is the way it is flowing.
     int side = (w.cells[i].shade & 1) != 0 ? 1 : -1;
     for (int go = 0; go < 2; ++go, side = -side)
@@ -588,6 +605,7 @@ void step_liquid(World &w, int i) noexcept
         if (sinks(w, e.density, w.cells[i + S + side]) && open(w.cells[i + side]))
         {
             swap_cells(w, i, i + S + side);
+            if (w.cells[i + S + side].type == Lava) w.cells[i + S + side].life = lava_run;
             w.cells[i + S + side].shade = static_cast<std::uint8_t>((w.cells[i + S + side].shade & 0xFE) | (side > 0));
             w.events.liquid++;
             return;
@@ -636,7 +654,10 @@ inline void pass_heat(Cell &a, Cell &b) noexcept
     const int d = a.temp - b.temp;
     if (d > -2 && d < 2) return;
     const int ka = elements[a.type].conduct, kb = elements[b.type].conduct;
-    const int q = d * (ka < kb ? ka : kb) / 600; // up to 0.42 of the difference
+    int q = d * (ka < kb ? ka : kb) / 600; // up to 0.42 of the difference
+    // The ground takes little from running lava; water still sets it at once.
+    if ((running(a) && kind(b) != Kind::Liquid && b.type != Steam) || (running(b) && kind(a) != Kind::Liquid && a.type != Steam))
+        q /= static_cast<int>(lava_keep);
     a.temp = static_cast<std::int16_t>(a.temp - q);
     b.temp = static_cast<std::int16_t>(b.temp + q);
 }
@@ -937,7 +958,7 @@ void step(World &w) noexcept
             if (c.temp > ambient + 4)
             {
                 const std::uint32_t r = rnd(w);
-                if (w.cells[i + around[r >> 29]].type == Empty)
+                if (w.cells[i + around[r >> 29]].type == Empty && (!running(c) || (r >> 8 & 0xFFFFU) % lava_keep == 0))
                 {
                     const int d = c.temp - ambient;
                     c.temp = static_cast<std::int16_t>(
@@ -1153,6 +1174,7 @@ void sanitise(World &w) noexcept
             if (c.type >= TypeCount) c = Cell{};
             if (c.type == Cloner && (c.life < 0 || c.life >= TypeCount)) c.life = 0;
             if (soaks(c.type) && c.life < -wet_max) c.life = -wet_max;
+            if (c.type == Lava && (c.life < 0 || c.life > lava_run)) c.life = 0;
             if (c.temp > 3000) c.temp = 3000;
             if (c.temp < -273) c.temp = -273;
         }
